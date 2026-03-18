@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>연결 리스트 오목 (AI 모드 추가)</title>
+    <style>
+        body { display: flex; flex-direction: column; align-items: center; background-color: #f8f1e0; font-family: 'Segoe UI', sans-serif; }
+        #status { margin: 15px; font-weight: bold; font-size: 1.2rem; color: #3e2723; background: white; padding: 10px 20px; border-radius: 30px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        #board-wrapper { padding: 10px; background-color: #dcb35c; border: 3px solid #8b5a2b; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }
+        #board { display: grid; grid-template-columns: repeat(15, 30px); grid-template-rows: repeat(15, 30px); gap: 1px; }
+        .cell { width: 30px; height: 30px; display: flex; justify-content: center; align-items: center; cursor: pointer; position: relative; }
+        .cell::before { content: ''; position: absolute; width: 100%; height: 1px; background: rgba(0,0,0,0.2); top: 50%; }
+        .cell::after { content: ''; position: absolute; width: 1px; height: 100%; background: rgba(0,0,0,0.2); left: 50%; }
+        .stone { width: 28px; height: 28px; border-radius: 50%; z-index: 2; position: relative; transition: 0.2s; }
+        .black { background: radial-gradient(circle at 30% 30%, #444, #000); }
+        .white { background: radial-gradient(circle at 30% 30%, #fff, #ccc); border: 1px solid #bbb; }
+        .empty { opacity: 0; }
+        .win-highlight { animation: pulse 1s infinite; border: 3px solid #ff0 !important; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+        .controls { margin-top: 20px; display: flex; gap: 10px; align-items: center; }
+        button, select { padding: 10px 15px; border-radius: 20px; border: none; background: #8b5a2b; color: white; font-weight: bold; cursor: pointer; }
+        button:hover { background: #6f4822; }
+        select { background: #5d4037; appearance: none; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <h1>오목 (PvP & AI)</h1>
+    
+    <div class="controls">
+        <label>모드 설정: </label>
+        <select id="gameMode" onchange="resetGame()">
+            <option value="pvp">사람 vs 사람</option>
+            <option value="pve">사람(黑) vs AI(白)</option>
+        </select>
+    </div>
+
+    <div id="status">흑색 차례입니다</div>
+    
+    <div id="board-wrapper">
+        <div id="board"></div>
+    </div>
+    
+    <div class="controls">
+        <button onclick="undoMove()">↩ 한 수 무르기</button>
+        <button onclick="resetGame()">🔄 게임 리셋</button>
+    </div>
+
+<script>
+    const SIZE = 15;
+    let currentPlayer = 'black';
+    let gameOver = false;
+    let boardNodes = [];
+    let moveHistory = [];
+
+    class Node {
+        constructor(row, col) {
+            this.row = row; this.col = col; this.color = null;
+            this.element = null; this.stoneElement = null;
+            this.right = this.down = this.diagDownRight = this.diagDownLeft = null;
+        }
+    }
+
+    function initBoard() {
+        const boardEl = document.getElementById('board');
+        boardEl.innerHTML = '';
+        gameOver = false; currentPlayer = 'black'; moveHistory = [];
+        updateStatus("흑색 차례입니다");
+        boardNodes = Array.from({ length: SIZE }, () => Array(SIZE));
+
+        for (let r = 0; r < SIZE; r++) {
+            for (let c = 0; c < SIZE; c++) {
+                const node = new Node(r, c);
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                const stone = document.createElement('div');
+                stone.className = 'stone empty';
+                cell.appendChild(stone);
+                cell.onclick = () => userClick(node);
+                boardEl.appendChild(cell);
+                node.element = cell; node.stoneElement = stone;
+                boardNodes[r][c] = node;
+            }
+        }
+        // 연결 리스트 주입
+        for (let r = 0; r < SIZE; r++) {
+            for (let c = 0; c < SIZE; c++) {
+                const curr = boardNodes[r][c];
+                if (c + 1 < SIZE) curr.right = boardNodes[r][c + 1];
+                if (r + 1 < SIZE) curr.down = boardNodes[r + 1][c];
+                if (r + 1 < SIZE && c + 1 < SIZE) curr.diagDownRight = boardNodes[r + 1][c + 1];
+                if (r + 1 < SIZE && c - 1 >= 0) curr.diagDownLeft = boardNodes[r + 1][c - 1];
+            }
+        }
+    }
+
+    function userClick(node) {
+        if (node.color || gameOver) return;
+        if (document.getElementById('gameMode').value === 'pve' && currentPlayer === 'white') return;
+
+        if (executeMove(node)) {
+            if (document.getElementById('gameMode').value === 'pve' && !gameOver) {
+                setTimeout(aiMove, 500); // AI가 생각하는 척 0.5초 뒤 가동
+            }
+        }
+    }
+
+    function executeMove(node) {
+        if (currentPlayer === 'black') {
+            const forbidden = checkForbidden(node);
+            if (forbidden) { alert(`🚫 ${forbidden}`); return false; }
+        }
+
+        node.color = currentPlayer;
+        node.stoneElement.className = `stone ${currentPlayer}`;
+        moveHistory.push(node);
+
+        const winLine = checkWin(node);
+        if (winLine) {
+            winLine.forEach(n => n.stoneElement.classList.add('win-highlight'));
+            updateStatus(`🏆 ${currentPlayer === 'black' ? '흑색' : '백색'} 승리!`);
+            gameOver = true;
+            return true;
+        }
+
+        currentPlayer = (currentPlayer === 'black') ? 'white' : 'black';
+        updateStatus(`${currentPlayer === 'black' ? '흑색' : '백색'} 차례입니다`);
+        return true;
+    }
+
+    // --- AI 로직 ---
+    function aiMove() {
+        if (gameOver) return;
+        let bestScore = -1;
+        let bestNode = null;
+
+        // 모든 빈 칸을 조사 (단순 가중치 평가)
+        for (let r = 0; r < SIZE; r++) {
+            for (let c = 0; c < SIZE; c++) {
+                let node = boardNodes[r][c];
+                if (node.color) continue;
+
+                // 해당 자리에 놓았을 때의 점수 계산
+                let score = evaluateNode(node);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestNode = node;
+                }
+            }
+        }
+        if (bestNode) executeMove(bestNode);
+    }
+
+    function evaluateNode(node) {
+        let totalScore = 0;
+        const directions = [['right','left'], ['down','up'], ['diagDownRight','diagUpLeft'], ['diagDownLeft','diagUpRight']];
+        
+        directions.forEach(pair => {
+            // AI(백) 공격 점수
+            let whiteLine = getLineInfo(node, pair[0], pair[1], 'white');
+            totalScore += calculateScore(whiteLine.count, whiteLine.openEnds, true);
+            
+            // 유저(흑) 방어 점수
+            let blackLine = getLineInfo(node, pair[0], pair[1], 'black');
+            totalScore += calculateScore(blackLine.count, blackLine.openEnds, false);
+        });
+        return totalScore;
+    }
+
+    function calculateScore(count, openEnds, isAI) {
+        if (count >= 5) return 100000; // 승리 확정
+        if (isAI) {
+            if (count === 4 && openEnds >= 1) return 10000;
+            if (count === 3 && openEnds === 2) return 5000;
+        } else {
+            if (count === 4) return 8000; // 상대방 4목은 무조건 막아야 함
+            if (count === 3 && openEnds === 2) return 3000;
+        }
+        return count * 10 + openEnds * 5;
+    }
+
+    function getLineInfo(node, d1, d2, color) {
+        let count = 1, openEnds = 0;
+        [d1, d2].forEach(dir => {
+            let curr = getNextNode(node, dir);
+            while (curr && curr.color === color) { count++; curr = getNextNode(curr, dir); }
+            if (curr && !curr.color) openEnds++;
+        });
+        return { count, openEnds };
+    }
+
+    // --- 기존 유틸리티 함수들 ---
+    function undoMove() {
+        const mode = document.getElementById('gameMode').value;
+        const undoCount = (mode === 'pve') ? 2 : 1; // AI 모드면 유저+AI 두 수 무르기
+        
+        for (let i = 0; i < undoCount; i++) {
+            if (moveHistory.length === 0) break;
+            const last = moveHistory.pop();
+            last.color = null;
+            last.stoneElement.className = 'stone empty';
+            document.querySelectorAll('.win-highlight').forEach(el => el.classList.remove('win-highlight'));
+            currentPlayer = (currentPlayer === 'black') ? 'white' : 'black';
+            gameOver = false;
+        }
+        updateStatus(`${currentPlayer === 'black' ? '흑색' : '백색'} 차례입니다`);
+    }
+
+    function checkWin(node) {
+        const dirs = [['right','left'], ['down','up'], ['diagDownRight','diagUpLeft'], ['diagDownLeft','diagUpRight']];
+        for (let d of dirs) {
+            let line = [node];
+            [d[0], d[1]].forEach(dir => {
+                let next = getNextNode(node, dir);
+                while (next && next.color === node.color) { line.push(next); next = getNextNode(next, dir); }
+            });
+            if (line.length >= 5) return line;
+        }
+        return null;
+    }
+
+    function getNextNode(node, dir) {
+        const r = node.row, c = node.col;
+        if (dir === 'right') return node.right;
+        if (dir === 'down') return node.down;
+        if (dir === 'diagDownRight') return node.diagDownRight;
+        if (dir === 'diagDownLeft') return node.diagDownLeft;
+        if (dir === 'left' && c > 0) return boardNodes[r][c-1];
+        if (dir === 'up' && r > 0) return boardNodes[r-1][c];
+        if (dir === 'diagUpLeft' && r > 0 && c > 0) return boardNodes[r-1][c-1];
+        if (dir === 'diagUpRight' && r > 0 && c < SIZE-1) return boardNodes[r-1][c+1];
+        return null;
+    }
+
+    // 금수 체크 (단순 버전)
+    function checkForbidden(node) {
+        node.color = 'black';
+        if (checkWin(node)) { node.color = null; return null; }
+        let c3 = 0, c4 = 0;
+        [['right','left'], ['down','up'], ['diagDownRight','diagUpLeft'], ['diagDownLeft','diagUpRight']].forEach(p => {
+            const info = getLineInfo(node, p[0], p[1], 'black');
+            if (info.count === 3 && info.openEnds === 2) c3++;
+            if (info.count === 4 && info.openEnds >= 1) c4++;
+        });
+        node.color = null;
+        if (c3 >= 2) return "3x3 금수";
+        if (c4 >= 2) return "4x4 금수";
+        return null;
+    }
+
+    function updateStatus(m) { document.getElementById('status').innerText = m; }
+    function resetGame() { initBoard(); }
+    initBoard();
+</script>
+</body>
+</html>
